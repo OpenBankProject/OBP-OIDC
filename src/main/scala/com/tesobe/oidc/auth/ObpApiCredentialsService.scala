@@ -613,7 +613,10 @@ class ObpApiCredentialsService(
                         userId <- cursor.get[String]("user_id")
                         username <- cursor.get[String]("username")
                         provider <- cursor.get[String]("provider")
-                      } yield ObpConsent(id, status, consentRequestId, consumerId, clientId, userId, username, provider)
+                        consumerAzp <- cursor.get[Option[String]]("consumer_azp")
+                        consumerIss <- cursor.get[Option[String]]("consumer_iss")
+                      } yield ObpConsent(id, status, consentRequestId, consumerId, clientId, userId, username, provider,
+                        consumerAzp, consumerIss)
                       consent match {
                         case Right(c) => IO.pure(Some(c))
                         case Left(err) =>

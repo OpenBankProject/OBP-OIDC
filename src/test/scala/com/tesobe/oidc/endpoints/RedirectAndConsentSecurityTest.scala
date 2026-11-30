@@ -73,7 +73,17 @@ class RedirectAndConsentSecurityTest extends AnyFlatSpec with Matchers {
     acceptedConsent.copy(consentId = "consent-of-another-client", clientId = Some("another-client")),
     acceptedConsent.copy(consentId = "consent-from-another-request", consentRequestId = Some("consent-request-2")),
     acceptedConsent.copy(consentId = "consent-not-yet-accepted", status = "INITIATED"),
-    acceptedConsent.copy(consentId = "uk-consent", status = "AUTHORISED", consentRequestId = None)
+    acceptedConsent.copy(consentId = "uk-consent", status = "AUTHORISED", consentRequestId = None),
+    // The Consumer OBP-API created for the client when it first saw one of its tokens: a key of its
+    // own, the client_id as azp and this OBP-OIDC as iss.
+    acceptedConsent.copy(consentId = "consent-of-azp-consumer", clientId = Some("generated-consumer-key"),
+      consumerAzp = Some(clientId), consumerIss = Some(testConfig.issuer)),
+    acceptedConsent.copy(consentId = "consent-of-azp-consumer-of-another-idp", clientId = Some("generated-consumer-key"),
+      consumerAzp = Some(clientId), consumerIss = Some("https://other-idp.example/realms/x")),
+    acceptedConsent.copy(consentId = "consent-of-azp-consumer-of-another-client", clientId = Some("generated-consumer-key"),
+      consumerAzp = Some("another-client"), consumerIss = Some(testConfig.issuer)),
+    // OBP-API leaves client_id out when the Consent's Consumer no longer exists.
+    acceptedConsent.copy(consentId = "consent-of-missing-consumer", clientId = None)
   ).map(c => c.consentId -> c).toMap
 
   private def createApp: IO[HttpApp[IO]] =
@@ -267,6 +277,62 @@ class RedirectAndConsentSecurityTest extends AnyFlatSpec with Matchers {
     } yield assertDeniedToRegisteredUri(response)).unsafeRunSync()
   }
 
+  it should "issue a code for a consent whose Consumer has the client as azp and this OBP-OIDC as iss" in {
+    (for {
+      app <- createApp
+      challenge <- startConsentFlow(app, "consent_request_id" -> "consent-request-1")
+      response <- consentCallback(app, "challenge" -> challenge, "consent_status" -> "ACCEPTED",
+        "consent_id" -> "consent-of-azp-consumer", "username" -> "alice123")
+      location = Uri.unsafeFromString(locationOf(response).getOrElse(fail("no redirect")))
+      code = location.query.params.getOrElse("code", fail(s"no code in $location"))
+      subject <- subjectForCode(app, code)
+    } yield {
+      location.copy(query = Query.empty).renderString should be(registeredRedirectUri)
+      subject should be("alice123")
+    }).unsafeRunSync()
+  }
+
+  it should "hand the consent back to a legacy client whose Consumer has the client as azp" in {
+    (for {
+      app <- createApp
+      challenge <- startConsentFlow(app, "consent_request_id" -> "consent-request-1")
+      response <- consentCallback(app, "challenge" -> challenge, "consent_status" -> "ACCEPTED",
+        "consent_id" -> "consent-of-azp-consumer")
+      location = Uri.unsafeFromString(locationOf(response).getOrElse(fail("no redirect")))
+    } yield {
+      location.copy(query = Query.empty).renderString should be(registeredRedirectUri)
+      location.query.params.get("consent_id") should be(Some("consent-of-azp-consumer"))
+      location.query.params.get("error") should be(None)
+    }).unsafeRunSync()
+  }
+
+  it should "refuse a consent whose Consumer has the client as azp but another identity provider as iss" in {
+    (for {
+      app <- createApp
+      challenge <- startConsentFlow(app, "consent_request_id" -> "consent-request-1")
+      response <- consentCallback(app, "challenge" -> challenge, "consent_status" -> "ACCEPTED",
+        "consent_id" -> "consent-of-azp-consumer-of-another-idp", "username" -> "alice123")
+    } yield assertDeniedToRegisteredUri(response)).unsafeRunSync()
+  }
+
+  it should "refuse a consent whose Consumer has another client as azp" in {
+    (for {
+      app <- createApp
+      challenge <- startConsentFlow(app, "consent_request_id" -> "consent-request-1")
+      response <- consentCallback(app, "challenge" -> challenge, "consent_status" -> "ACCEPTED",
+        "consent_id" -> "consent-of-azp-consumer-of-another-client", "username" -> "alice123")
+    } yield assertDeniedToRegisteredUri(response)).unsafeRunSync()
+  }
+
+  it should "refuse a consent whose Consumer no longer exists" in {
+    (for {
+      app <- createApp
+      challenge <- startConsentFlow(app, "consent_request_id" -> "consent-request-1")
+      response <- consentCallback(app, "challenge" -> challenge, "consent_status" -> "ACCEPTED",
+        "consent_id" -> "consent-of-missing-consumer", "username" -> "alice123")
+    } yield assertDeniedToRegisteredUri(response)).unsafeRunSync()
+  }
+
   it should "refuse a consent that came from a different consent request" in {
     (for {
       app <- createApp
@@ -313,6 +379,25 @@ class RedirectAndConsentSecurityTest extends AnyFlatSpec with Matchers {
       location.copy(query = Query.empty).renderString should be(registeredRedirectUri)
       location.query.params.get("code") should be(defined)
     }).unsafeRunSync()
+  }
+
+  "ObpConsent.belongsToClient" should "match the Consumer whose key is the client_id" in {
+    acceptedConsent.belongsToClient(clientId, testConfig.issuer) should be(true)
+  }
+
+  it should "match the Consumer whose azp is the client_id and whose iss is this OBP-OIDC, with or without a trailing slash" in {
+    val consent = acceptedConsent.copy(clientId = Some("generated-consumer-key"), consumerAzp = Some(clientId))
+    consent.copy(consumerIss = Some(testConfig.issuer)).belongsToClient(clientId, testConfig.issuer) should be(true)
+    consent.copy(consumerIss = Some(testConfig.issuer + "/")).belongsToClient(clientId, testConfig.issuer) should be(true)
+  }
+
+  it should "not match another client, another issuer, a missing iss or a missing Consumer" in {
+    val azpConsumer = acceptedConsent.copy(clientId = Some("generated-consumer-key"), consumerAzp = Some(clientId))
+    acceptedConsent.belongsToClient("another-client", testConfig.issuer) should be(false)
+    azpConsumer.copy(consumerIss = Some("https://other-idp.example")).belongsToClient(clientId, testConfig.issuer) should be(false)
+    azpConsumer.copy(consumerIss = None).belongsToClient(clientId, testConfig.issuer) should be(false)
+    azpConsumer.copy(consumerIss = Some(testConfig.issuer)).belongsToClient("another-client", testConfig.issuer) should be(false)
+    acceptedConsent.copy(clientId = None).belongsToClient(clientId, testConfig.issuer) should be(false)
   }
 
   "GET /auth" should "refuse a registered redirect_uri that breaks the redirect rules, without redirecting" in {
