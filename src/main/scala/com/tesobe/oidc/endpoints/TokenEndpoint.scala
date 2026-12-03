@@ -54,15 +54,15 @@ class TokenEndpoint(
       logger.info(
         s"Content-Type: ${req.headers.get[headers.`Content-Type`].map(_.mediaType).getOrElse("MISSING")}"
       )
+      // header names only: Authorization carries the client secret
       logger.info(
-        s"Headers: ${req.headers.headers.map(h => s"${h.name}: ${h.value}").mkString(", ")}"
+        s"Headers: ${req.headers.headers.map(_.name).mkString(", ")}"
       )
       println(s"DEBUG: Logger calls completed, about to parse form...")
 
       req.as[UrlForm].attempt.flatMap {
         case Right(form) =>
           println(s"DEBUG: Form parsing successful")
-          println(s"DEBUG: Form data: ${form.values}")
           handleTokenRequest(req, form)
         case Left(error) =>
           println(s"DEBUG: Form parsing failed: ${error.getMessage}")
@@ -110,7 +110,6 @@ class TokenEndpoint(
   ): IO[Response[IO]] = {
     println(s"DEBUG: handleTokenRequest called")
     val formData = form.values.view.mapValues(_.headOption.getOrElse("")).toMap
-    println(s"DEBUG: formData created: ${formData}")
 
     logger.info(s"Token request received")
     logger.info(s"Form data keys: ${formData.keys.mkString(", ")}")
@@ -121,7 +120,6 @@ class TokenEndpoint(
     // Support both Basic Auth header and form parameters for client authentication
     val basicCredentialsOpt = extractBasicAuthCredentials(req)
     val clientIdFromBasic = basicCredentialsOpt.map(_._1)
-    val clientSecretFromBasic = basicCredentialsOpt.map(_._2)
     val clientIdFromForm = formData.get("client_id")
     val clientSecretFromForm = formData.get("client_secret")
     // Prefer Basic credentials if present; fall back to form client_id
@@ -134,11 +132,6 @@ class TokenEndpoint(
     logger.info(s"Code: ${code.map(_ => "PROVIDED").getOrElse("MISSING")}")
     logger.info(s"Redirect URI: ${redirectUri.getOrElse("MISSING")}")
     logger.info(s"Client ID: ${resolvedClientId.getOrElse("MISSING")} (source: $credentialSource)")
-    clientSecretFromBasic.foreach { secret =>
-      val masked = if (secret.length <= 4) "****"
-        else secret.take(2) + "*" * (secret.length - 4) + secret.takeRight(2)
-      logger.info(s"Client secret from Basic auth: length=${secret.length}, masked=$masked")
-    }
 
     println(s"DEBUG: About to match on parameters")
     // A client whose OBP Consumer sets grant types gets tokens only for those (see ClientGrantTypes).

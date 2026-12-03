@@ -1057,7 +1057,7 @@ class AuthEndpoint(
   ): IO[Response[IO]] = {
     val stateParam = state.map(s => s"&state=${java.net.URLEncoder.encode(s, "UTF-8")}").getOrElse("") // Code URL-encoding
     val location = s"$redirectUri?code=$code$stateParam"
-    IO(println(s"Redirecting with code to: $location")) *>
+    IO(println(s"Redirecting with code to: $redirectUri")) *> // the code stays out of the log
     SeeOther(Location(Uri.unsafeFromString(location)))
   }
 
