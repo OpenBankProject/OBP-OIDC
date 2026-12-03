@@ -262,6 +262,10 @@ case class PendingAuthorization(
 
 // A Consent as OBP-API records it (GET /obp/v7.0.0/oidc/consents/CONSENT_ID): what the consent
 // callback checks before issuing a code, and the user it issues the code for.
+// clientId is the Consumer Key of the Consent's Consumer. consumerAzp and consumerIss are that
+// Consumer's azp and iss: OBP-API sets them when it creates a Consumer for a client it first sees in
+// a token, and then gives the Consumer a key of its own. An OBP-API that does not report them leaves
+// them out.
 case class ObpConsent(
     consentId: String,
     status: String,
@@ -270,8 +274,23 @@ case class ObpConsent(
     clientId: Option[String],
     userId: String,
     username: String,
-    provider: String
-)
+    provider: String,
+    consumerAzp: Option[String] = None,
+    consumerIss: Option[String] = None
+) {
+
+  /** Whether the Consumer of this Consent is the one OBP-API uses for `oidcClientId`, a client of the
+    * OBP-OIDC whose issuer is `issuer`. OBP-API finds the Consumer for a token the same way: first the
+    * Consumer whose key is the client_id, then the one whose (azp, iss) is (client_id, issuer).
+    * Requiring our own issuer means a Consumer made for a client of another identity provider never
+    * matches, even if that client has the same id.
+    */
+  def belongsToClient(oidcClientId: String, issuer: String): Boolean = {
+    def sameIssuer(iss: String): Boolean = iss.stripSuffix("/") == issuer.stripSuffix("/")
+    clientId.contains(oidcClientId) ||
+      (consumerAzp.contains(oidcClientId) && consumerIss.exists(sameIssuer))
+  }
+}
 
 // Error responses
 case class OidcError(

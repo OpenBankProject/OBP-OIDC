@@ -79,9 +79,15 @@
     "client_id",
     "user_id",
     "username",
-    "provider"
+    "provider",
+    "consumer_azp",
+    "consumer_iss"
    ],
-   "note": "consent_request_id and client_id may be null; the consent callback compares both with the login it started."
+   "note": "consent_request_id, client_id, consumer_azp and consumer_iss may be null; the consent callback compares them with the login it started. The consent belongs to the client if client_id is the client, or consumer_azp is the client and consumer_iss is this OBP-OIDC. OBP-API returns consumer_azp and consumer_iss only for a Consumer it created from a token (one with an iss), and develop does not return them yet (b55eb28, 2026-12-01); without them only client_id is compared.",
+   "undocumented_fields": [
+    "consumer_azp",
+    "consumer_iss"
+   ]
   },
   {
    "verb": "GET",

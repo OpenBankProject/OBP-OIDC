@@ -582,7 +582,8 @@ class AuthEndpoint(
     *  - UK flow: it is the consent_id the TPP passed to /auth (a different consent_id on the URL is refused);
     *    OBP flow: it came from the challenge's consent_request_id;
     *  - its status is an approved one;
-    *  - it belongs to the challenge's client (its Consumer Key is the client_id).
+    *  - it belongs to the challenge's client: its Consumer's key is the client_id, or its Consumer's
+    *    azp is the client_id and its iss is this OBP-OIDC (see ObpConsent.belongsToClient).
     * Left carries the reason for the log; the browser only learns that verification failed.
     */
   private def verifyConsent(
@@ -604,8 +605,9 @@ class AuthEndpoint(
             Left(s"consent $consentId has status ${consent.status}")
           case Some(consent) if challenge.consentRequestId.exists(expected => !consent.consentRequestId.contains(expected)) =>
             Left(s"consent $consentId did not come from consent request ${challenge.consentRequestId.getOrElse("")}")
-          case Some(consent) if !consent.clientId.contains(challenge.clientId) =>
-            Left(s"consent $consentId belongs to client ${consent.clientId.getOrElse("(none)")}, not ${challenge.clientId}")
+          case Some(consent) if !consent.belongsToClient(challenge.clientId, config.issuer) =>
+            Left(s"consent $consentId belongs to consumer ${consent.consumerId} (key ${consent.clientId.getOrElse("(none)")}, " +
+              s"azp ${consent.consumerAzp.getOrElse("(none)")}, iss ${consent.consumerIss.getOrElse("(none)")}), not to client ${challenge.clientId}")
           case Some(consent) =>
             Right(consent)
         }
