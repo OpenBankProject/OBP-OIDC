@@ -38,12 +38,22 @@ trait CodeService[F[_]] {
       state: Option[String] = None,
       nonce: Option[String] = None,
       provider: Option[String] = None,
-      consentId: Option[String] = None
+      consentId: Option[String] = None,
+      codeChallenge: Option[String] = None
   ): F[String]
+
+  /** The code, used up, if it was issued to `clientId` for `redirectUri`, has not expired and passes PKCE:
+    *  - a code issued with a code_challenge needs the matching code_verifier;
+    *  - with FORCE_PKCE, a code issued without one is refused;
+    *  - a code issued without one is refused if a code_verifier is sent (a downgrade, RFC 9700 section 2.1.1),
+    *    and needs an authenticated client, or anyone holding the code could exchange it.
+    */
   def validateAndConsumeCode(
       code: String,
       clientId: String,
-      redirectUri: String
+      redirectUri: String,
+      codeVerifier: Option[String],
+      clientAuthenticated: Boolean
   ): F[Either[OidcError, AuthorizationCode]]
 }
 
@@ -62,7 +72,8 @@ class InMemoryCodeService(
       state: Option[String] = None,
       nonce: Option[String] = None,
       provider: Option[String] = None,
-      consentId: Option[String] = None
+      consentId: Option[String] = None,
+      codeChallenge: Option[String] = None
   ): IO[String] = {
     for {
       code <- IO(UUID.randomUUID().toString.replace("-", ""))
@@ -81,7 +92,8 @@ class InMemoryCodeService(
         nonce = nonce,
         provider = provider,
         exp = exp,
-        consent_id = consentId
+        consent_id = consentId,
+        code_challenge = codeChallenge
       )
 
       _ <- codesRef.update(_ + (code -> authCode))
@@ -96,7 +108,9 @@ class InMemoryCodeService(
   def validateAndConsumeCode(
       code: String,
       clientId: String,
-      redirectUri: String
+      redirectUri: String,
+      codeVerifier: Option[String],
+      clientAuthenticated: Boolean
   ): IO[Either[OidcError, AuthorizationCode]] = {
     logger.trace(
       s"validateAndConsumeCode ENTRY - code: ${code.take(8)}..., clientId: $clientId"
@@ -121,7 +135,7 @@ class InMemoryCodeService(
           logger.info(
             s"DEBUG: Code expires at: ${authCode.exp}, current time: ${Instant.now().getEpochSecond}"
           )
-          validateCode(authCode, clientId, redirectUri).flatMap {
+          validateCode(authCode, clientId, redirectUri, codeVerifier, clientAuthenticated).flatMap {
             case Right(validCode) =>
               logger.trace(
                 s"Authorization code validation SUCCESS for sub: ${validCode.sub}"
@@ -167,7 +181,9 @@ class InMemoryCodeService(
   private def validateCode(
       authCode: AuthorizationCode,
       clientId: String,
-      redirectUri: String
+      redirectUri: String,
+      codeVerifier: Option[String],
+      clientAuthenticated: Boolean
   ): IO[Either[OidcError, AuthorizationCode]] = {
     IO {
       val now = Instant.now().getEpochSecond
@@ -196,6 +212,22 @@ class InMemoryCodeService(
           s"DEBUG: Redirect URI mismatch (expected: ${authCode.redirect_uri}, got: $redirectUri)"
         )
         OidcError("invalid_grant", Some("Redirect URI mismatch"))
+          .asLeft[AuthorizationCode]
+      } else if (authCode.code_challenge.isDefined && !codeVerifier.exists(v => authCode.code_challenge.exists(Pkce.verifies(v, _)))) {
+        logger.warn(s"PKCE: the code_verifier is missing or does not match the code_challenge (client: $clientId)")
+        OidcError("invalid_grant", Some("code_verifier is missing or does not match the code_challenge"))
+          .asLeft[AuthorizationCode]
+      } else if (authCode.code_challenge.isEmpty && config.forcePkce) {
+        logger.warn(s"FORCE_PKCE: a code issued without a code_challenge was presented (client: $clientId)")
+        OidcError("invalid_grant", Some("This server requires PKCE, and the code was issued without a code_challenge"))
+          .asLeft[AuthorizationCode]
+      } else if (authCode.code_challenge.isEmpty && codeVerifier.isDefined) {
+        logger.warn(s"PKCE: a code_verifier was sent for a code issued without a code_challenge (client: $clientId)")
+        OidcError("invalid_grant", Some("code_verifier was sent, but the authorization request had no code_challenge"))
+          .asLeft[AuthorizationCode]
+      } else if (authCode.code_challenge.isEmpty && !clientAuthenticated) {
+        logger.warn(s"A code issued without PKCE was presented without client authentication (client: $clientId)")
+        OidcError("invalid_client", Some("Client authentication is required for a code issued without a code_challenge"))
           .asLeft[AuthorizationCode]
       } else {
         logger.info(s"DEBUG: All validations passed for code")

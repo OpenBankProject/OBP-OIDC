@@ -442,6 +442,8 @@ GET /auth?response_type=code&client_id=YOUR_CLIENT&redirect_uri=YOUR_REDIRECT&sc
 
 Shows HTML login form for user authentication. Supports authorization code flow.
 
+PKCE (RFC 7636): add `code_challenge=BASE64URL(SHA256(code_verifier))&code_challenge_method=S256`. Only S256 is accepted; `plain`, or a challenge without a method, is refused with `invalid_request`. With `FORCE_PKCE=true` (default `false`), a request without a `code_challenge` is refused too, from every client.
+
 ### Token Endpoint
 
 #### Authorization Code Flow
@@ -454,6 +456,8 @@ grant_type=authorization_code&code=AUTH_CODE&redirect_uri=YOUR_REDIRECT&client_i
 ```
 
 Exchanges authorization code for ID token and access token.
+
+The client authenticates with `client_secret` (in the form or a Basic header), sends the `code_verifier` for a code issued with a `code_challenge`, or both. A code issued without a `code_challenge` is exchanged only by an authenticated client, and is refused if a `code_verifier` is sent.
 
 #### Client Credentials Flow
 

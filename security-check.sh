@@ -99,6 +99,12 @@ else
   fail "Target URL uses HTTP on non-loopback — tokens and auth codes will flow in cleartext"
 fi
 
+if [[ "${FORCE_PKCE:-false}" == "true" ]]; then
+  info "PKCE required from every client (FORCE_PKCE=true)"
+else
+  info "PKCE used when a client sends it; set FORCE_PKCE=true to require it from every client"
+fi
+
 if [[ "${ENABLE_DYNAMIC_CLIENT_REGISTRATION:-true}" == "true" ]]; then
   warn "Dynamic Client Registration enabled — confirm rate limits and allowlists are tuned"
 else

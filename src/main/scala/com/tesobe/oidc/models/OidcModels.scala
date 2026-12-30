@@ -38,7 +38,8 @@ case class OidcConfiguration(
     token_endpoint_auth_methods_supported: List[String],
     claims_supported: List[String],
     grant_types_supported: List[String],
-    revocation_endpoint_auth_methods_supported: List[String]
+    revocation_endpoint_auth_methods_supported: List[String],
+    code_challenge_methods_supported: List[String]
 )
 
 object OidcConfiguration {
@@ -161,7 +162,8 @@ case class AuthorizationCode(
     nonce: Option[String] = None,
     provider: Option[String] = None,
     exp: Long, // Expiration time
-    consent_id: Option[String] = None
+    consent_id: Option[String] = None,
+    code_challenge: Option[String] = None // PKCE S256 challenge from /auth; /token then needs its code_verifier
 )
 
 object AuthorizationCode {
@@ -234,6 +236,7 @@ case class ConsentChallenge(
     consentRequestId: Option[String], // OBP consent_request_id the consent must have come from
     consentId: Option[String],        // UK consent_id the consent must be
     bankId: String,                   // OBP bank_id
+    codeChallenge: Option[String],    // The client's PKCE S256 code_challenge, carried to the code
     exp: Long                         // Expiration time
 )
 
@@ -257,6 +260,7 @@ case class PendingAuthorization(
     nonce: Option[String],
     responseType: String,
     consentId: Option[String],
+    codeChallenge: Option[String],
     exp: Long
 )
 

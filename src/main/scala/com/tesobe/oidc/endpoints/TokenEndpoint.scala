@@ -172,6 +172,8 @@ class TokenEndpoint(
             }
           }
 
+        val codeVerifier = formData.get("code_verifier").filter(_.nonEmpty)
+
         (code, redirectUri, resolvedClientId) match {
           case (Some(authCode), Some(redirectUriValue), Some(clientIdValue)) =>
             println(s"DEBUG: Matched authorization_code case")
@@ -200,7 +202,9 @@ class TokenEndpoint(
                       processAuthorizationCodeGrant(
                         authCode,
                         redirectUriValue,
-                        clientIdValue
+                        clientIdValue,
+                        codeVerifier,
+                        clientAuthenticated = true
                       )
                     case Left(error) =>
                       logger.warn(
@@ -210,14 +214,16 @@ class TokenEndpoint(
                   }
                 }
               case None =>
-                // Public client (no secret) or legacy behavior
+                // No client secret: only a code issued with PKCE can be exchanged (see CodeService)
                 logger.trace(
                   s"About to call processAuthorizationCodeGrant (no client secret provided)"
                 )
                 processAuthorizationCodeGrant(
                   authCode,
                   redirectUriValue,
-                  clientIdValue
+                  clientIdValue,
+                  codeVerifier,
+                  clientAuthenticated = false
                 )
             }
           case _ =>
@@ -316,7 +322,9 @@ class TokenEndpoint(
   private def processAuthorizationCodeGrant(
       code: String,
       redirectUri: String,
-      clientId: String
+      clientId: String,
+      codeVerifier: Option[String],
+      clientAuthenticated: Boolean
   ): IO[Response[IO]] = {
 
     logger.info(s"Validating authorization code for client: $clientId")
@@ -326,7 +334,7 @@ class TokenEndpoint(
     logger.trace(
       s"About to call validateAndConsumeCode with code: ${code.take(8)}..."
     )
-    codeService.validateAndConsumeCode(code, clientId, redirectUri).flatMap {
+    codeService.validateAndConsumeCode(code, clientId, redirectUri, codeVerifier, clientAuthenticated).flatMap {
       case Right(authCode) =>
         logger.trace(
           s"Authorization code validation SUCCESS for user: ${authCode.sub}"

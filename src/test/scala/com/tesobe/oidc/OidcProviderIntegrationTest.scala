@@ -343,7 +343,9 @@ class OidcProviderIntegrationTest extends AnyFlatSpec with Matchers {
         "grant_type" -> "authorization_code",
         "code" -> code,
         "redirect_uri" -> redirectUri,
-        "client_id" -> clientId
+        "client_id" -> clientId,
+        // The code was issued without PKCE, so only the authenticated client may exchange it (see PkceTest)
+        "client_secret" -> "test-secret"
       )
 
       tokenRequest = Request[IO](Method.POST, uri"/obp-oidc/token").withEntity(

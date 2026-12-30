@@ -21,6 +21,7 @@ package com.tesobe.oidc.endpoints
 
 import cats.effect.IO
 import cats.syntax.all._
+import com.tesobe.oidc.auth.Pkce
 import com.tesobe.oidc.config.OidcConfig
 import com.tesobe.oidc.models.OidcConfiguration
 import io.circe.syntax._
@@ -85,7 +86,8 @@ class DiscoveryEndpoint(config: OidcConfig) {
       grant_types_supported =
         List("authorization_code", "refresh_token", "client_credentials"),
       revocation_endpoint_auth_methods_supported =
-        List("client_secret_post", "client_secret_basic")
+        List("client_secret_post", "client_secret_basic"),
+      code_challenge_methods_supported = List(Pkce.S256)
     )
 
   private def getConfiguration: IO[Response[IO]] =

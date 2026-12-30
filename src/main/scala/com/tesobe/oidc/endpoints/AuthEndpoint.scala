@@ -20,7 +20,7 @@
 package com.tesobe.oidc.endpoints
 
 import cats.effect.{IO, Ref}
-import com.tesobe.oidc.auth.{AuthService, ClientGrantTypes, CodeService, RedirectUriRules}
+import com.tesobe.oidc.auth.{AuthService, ClientGrantTypes, CodeService, Pkce, RedirectUriRules}
 import com.tesobe.oidc.endpoints.HtmlUtils.htmlEncode
 import com.tesobe.oidc.models.{ConsentChallenge, ObpConsent, OidcError, PendingAuthorization, User}
 import com.tesobe.oidc.ratelimit.RateLimitService
@@ -78,7 +78,9 @@ class AuthEndpoint(
         NonceQueryParamMatcher(nonce) +&
         ConsentRequestIdQueryParamMatcher(consentRequestId) +&
         BankIdQueryParamMatcher(bankId) +&
-        ConsentIdQueryParamMatcher(consentId) =>
+        ConsentIdQueryParamMatcher(consentId) +&
+        CodeChallengeQueryParamMatcher(codeChallenge) +&
+        CodeChallengeMethodQueryParamMatcher(codeChallengeMethod) =>
       handleAuthorizationRequest(
         responseType,
         clientId,
@@ -88,7 +90,9 @@ class AuthEndpoint(
         nonce,
         consentRequestId,
         bankId,
-        consentId
+        consentId,
+        codeChallenge,
+        codeChallengeMethod
       )
 
     case req @ POST -> Root / "obp-oidc" / "auth" =>
@@ -124,6 +128,10 @@ class AuthEndpoint(
       extends OptionalQueryParamDecoderMatcher[String]("bank_id")
   object ConsentIdQueryParamMatcher
       extends OptionalQueryParamDecoderMatcher[String]("consent_id")
+  object CodeChallengeQueryParamMatcher
+      extends OptionalQueryParamDecoderMatcher[String]("code_challenge")
+  object CodeChallengeMethodQueryParamMatcher
+      extends OptionalQueryParamDecoderMatcher[String]("code_challenge_method")
 
   // Consent callback query parameter matchers
   object ChallengeQueryParamMatcher
@@ -144,7 +152,9 @@ class AuthEndpoint(
       nonce: Option[String],
       consentRequestId: Option[String] = None,
       bankId: Option[String] = None,
-      consentId: Option[String] = None
+      consentId: Option[String] = None,
+      codeChallenge: Option[String] = None,
+      codeChallengeMethod: Option[String] = None
   ): IO[Response[IO]] = {
 
     IO(
@@ -180,7 +190,11 @@ class AuthEndpoint(
               redirectUri,
               OidcError("invalid_scope", Some("'openid' scope is required"), state = state)
             )
-        } else {
+        } else Pkce.challengeOf(codeChallenge, codeChallengeMethod, required = config.forcePkce) match {
+          case Left(description) =>
+            IO(logger.warn(s"PKCE parameters refused for client $clientId: $description")) *>
+              redirectWithError(redirectUri, OidcError("invalid_request", Some(description), state = state))
+          case Right(pkceChallenge) =>
           // A client whose OBP Consumer sets grant types without authorization_code (e.g. client credentials
           // only) cannot log a person in: refuse before the login form (see ClientGrantTypes).
           authService.findClientByClientIdThatIsKey(clientId).flatMap {
@@ -196,18 +210,18 @@ class AuthEndpoint(
                      // OBP consent-request flow: skip login form, redirect straight to Portal.
                      // The user will authenticate on Portal (which does its own OAuth with OBP-OIDC).
                      IO(logger.info(s"Client validated, consent_request_id present — skipping login, redirecting to Portal...")) *>
-                       redirectToPortalForConsent(clientId, redirectUri, scope, state, nonce, responseType, crId, bankId.getOrElse(""))
+                       redirectToPortalForConsent(clientId, redirectUri, scope, state, nonce, responseType, crId, bankId.getOrElse(""), pkceChallenge)
                    case (_, Some(cid)) =>
                      // UK Open Banking flow: the TPP has already lodged an account-access consent
                      // (status AWAITINGAUTHORISATION). Route the PSU to Portal to authenticate and
                      // approve it; Portal calls OBP-API to authorise the consent, then redirects back
                      // to /consent-callback so we mint a code bound to this consent_id.
                      IO(logger.info(s"Client validated, UK consent_id present ($cid) — redirecting to Portal for UK consent approval...")) *>
-                       redirectToPortalForUKConsent(clientId, redirectUri, scope, state, nonce, responseType, cid, bankId.getOrElse(""))
+                       redirectToPortalForUKConsent(clientId, redirectUri, scope, state, nonce, responseType, cid, bankId.getOrElse(""), pkceChallenge)
                    case _ =>
                      // Normal flow: keep the validated request on the server and show the login form
                      IO(logger.info(s"Client validated, showing login form...")) *>
-                       storePendingAuthorization(clientId, redirectUri, scope, state, nonce, responseType, consentId)
+                       storePendingAuthorization(clientId, redirectUri, scope, state, nonce, responseType, consentId, pkceChallenge)
                          .flatMap(pending => showLoginForm(pending))
                  }
           }
@@ -225,7 +239,8 @@ class AuthEndpoint(
       state: Option[String],
       nonce: Option[String],
       responseType: String,
-      consentId: Option[String]
+      consentId: Option[String],
+      codeChallenge: Option[String]
   ): IO[PendingAuthorization] =
     for {
       id <- IO(UUID.randomUUID().toString)
@@ -241,6 +256,7 @@ class AuthEndpoint(
         nonce = nonce,
         responseType = responseType,
         consentId = consentId,
+        codeChallenge = codeChallenge,
         exp = now + config.codeExpirationSeconds
       )
       _ <- pendingAuthorizationsRef.update(all => all.filter(_._2.exp >= now) + (id -> pending))
@@ -362,7 +378,7 @@ class AuthEndpoint(
             IO(logger.info(s"Authentication successful for user: ${user.sub}")) *>
             generateCodeForUser(
               user, pending.clientId, pending.redirectUri, pending.scope, pending.state, pending.nonce,
-              pending.responseType, consentId = pending.consentId
+              pending.responseType, consentId = pending.consentId, codeChallenge = pending.codeChallenge
             )
         case Left(error) =>
           // Authentication failed - record failed attempt for rate limiting, show the same request again
@@ -392,7 +408,8 @@ class AuthEndpoint(
               formData.get("state").filter(_.nonEmpty),
               formData.get("nonce").filter(_.nonEmpty),
               formData.get("response_type").getOrElse("code"),
-              consentId = None
+              consentId = None,
+              codeChallenge = None
             ).map(Some(_))
           case false => IO.pure(None)
         }
@@ -410,7 +427,8 @@ class AuthEndpoint(
       nonce: Option[String],
       responseType: String,
       consentRequestId: String,
-      bankId: String
+      bankId: String,
+      codeChallenge: Option[String]
   ): IO[Response[IO]] = {
     for {
       challengeId <- IO(UUID.randomUUID().toString)
@@ -427,6 +445,7 @@ class AuthEndpoint(
         consentRequestId = Some(consentRequestId),
         consentId = None,
         bankId = bankId,
+        codeChallenge = codeChallenge,
         exp = exp
       )
 
@@ -465,7 +484,8 @@ class AuthEndpoint(
       nonce: Option[String],
       responseType: String,
       consentId: String,
-      bankId: String
+      bankId: String,
+      codeChallenge: Option[String]
   ): IO[Response[IO]] = {
     for {
       challengeId <- IO(UUID.randomUUID().toString)
@@ -482,6 +502,7 @@ class AuthEndpoint(
         consentRequestId = None,
         consentId = Some(consentId),
         bankId = bankId,
+        codeChallenge = codeChallenge,
         exp = exp
       )
 
@@ -562,7 +583,8 @@ class AuthEndpoint(
                           challenge.state,
                           challenge.nonce,
                           challenge.responseType,
-                          Some(consent.consentId)
+                          Some(consent.consentId),
+                          challenge.codeChallenge
                         )
                     case None =>
                       IO(logger.warn(s"Consent ${consent.consentId}: user '${consent.username}' (provider '${consent.provider}') could not be resolved")) *>
@@ -625,8 +647,9 @@ class AuthEndpoint(
       scope: String,
       state: Option[String],
       nonce: Option[String],
-      responseType: String = "code",
-      consentId: Option[String] = None
+      responseType: String,
+      consentId: Option[String],
+      codeChallenge: Option[String]
   ): IO[Response[IO]] =
     validateClientAndRedirectUri(clientId, redirectUri).flatMap {
       case false =>
@@ -636,7 +659,7 @@ class AuthEndpoint(
         for {
           _ <- statsService.incrementLoginSuccess(user.username)
           code <- codeService
-            .generateCode(clientId, redirectUri, user.sub, scope, state, nonce, user.provider, consentId)
+            .generateCode(clientId, redirectUri, user.sub, scope, state, nonce, user.provider, consentId, codeChallenge)
           response <- responseType match {
             case "code id_token" =>
               for {
@@ -659,7 +682,8 @@ class AuthEndpoint(
       state: Option[String],
       nonce: Option[String],
       responseType: String,
-      consentId: Option[String]
+      consentId: Option[String],
+      codeChallenge: Option[String]
   ): String = {
     def enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
     val params = Seq(
@@ -669,7 +693,9 @@ class AuthEndpoint(
       "scope" -> Some(scope),
       "state" -> state,
       "nonce" -> nonce,
-      "consent_id" -> consentId
+      "consent_id" -> consentId,
+      "code_challenge" -> codeChallenge,
+      "code_challenge_method" -> codeChallenge.map(_ => Pkce.S256)
     ).collect { case (k, Some(v)) => s"$k=${enc(v)}" }
     s"${config.issuer}/auth?${params.mkString("&")}"
   }
@@ -748,7 +774,7 @@ class AuthEndpoint(
         // the OAuth flow once the account exists.
         registerHtml = config.registrationUrl match {
           case Some(registrationUrl) =>
-            val authorizeUrl = buildAuthorizeUrl(clientId, redirectUri, scope, state, nonce, responseType, consentId)
+            val authorizeUrl = buildAuthorizeUrl(clientId, redirectUri, scope, state, nonce, responseType, consentId, pending.codeChallenge)
             val href = withReturnTo(registrationUrl, authorizeUrl)
             s"""<p class="register-prompt" style="text-align: center; margin-top: 1rem; font-size: 0.9rem;">
               Don't have an account?

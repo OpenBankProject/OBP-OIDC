@@ -537,8 +537,6 @@ object OidcServer extends IOApp {
                 // Info page - detailed server information
                 case GET -> Root / "info" if config.localDevelopmentMode =>
                   for {
-                    clientsResult <- if (config.needsDatabase) authService.listClients()
-                      else IO.pure(Right(List.empty[OidcClient]))
                     // Check credential validation method and role status
                     credentialValidationInfo <- config.verifyCredentialsMethod match {
                       case VerifyCredentialsMethod.ViaApiEndpoint =>
@@ -587,52 +585,11 @@ object OidcServer extends IOApp {
                           |  v_oidc_users (database view)
                           |</div>""".stripMargin)
                     }
-                    appsSection = clientsResult match {
-                      case Right(clients) if clients.nonEmpty =>
-                        val clientsWithRedirects =
-                          clients.filter(_.redirect_uris.nonEmpty)
-                        val clientsHtml = clientsWithRedirects
-                          .map { client =>
-                            val redirectUrlsList =
-                              client.redirect_uris
-                                .map { url =>
-                                  val baseUrl =
-                                    try {
-                                      val uri = new java.net.URI(url)
-                                      s"${uri.getScheme}://${uri.getHost}${if (uri.getPort > 0)
-                                          s":${uri.getPort}"
-                                        else ""}"
-                                    } catch {
-                                      case _: Exception => url
-                                    }
-                                  baseUrl
-                                }
-                                .distinct
-                                .map(url =>
-                                  s"""<a href="${htmlEncode(url)}" target="_blank" rel="noopener noreferrer">${htmlEncode(url)}</a>"""
-                                )
-                                .mkString(", ")
-                            s"""<div class="app">${htmlEncode(client.client_name)}: $redirectUrlsList</div>"""
-                          }
-                          .mkString("")
-                        s"""
-                           |<h2>Apps</h2>
-                           |<div class="apps-section">
-                           |  $clientsHtml
-                           |</div>""".stripMargin
-                      case Right(_) =>
-                        """
-                           |<h2>Apps</h2>
-                           |<div class="apps-section">
-                           |  <p><em>No applications registered</em></p>
-                           |</div>""".stripMargin
-                      case Left(_) =>
-                        """
-                           |<h2>Apps</h2>
-                           |<div class="apps-section">
-                           |  <p><em>Unable to load applications</em></p>
-                           |</div>""".stripMargin
-                    }
+                    // Built here rather than in the page below: the page is one long interpolated string, and
+                    // each value added to it makes the compiler use more stack.
+                    pkceSetting = if (config.forcePkce) "Required from every client (FORCE_PKCE=true)"
+                      else "Checked when a client sends it. A client that doesn't must send its secret (FORCE_PKCE=false)"
+                    pkceCard = s"""<div class="info-card" data-testid="pkce-setting"><strong>PKCE (S256)</strong> $pkceSetting</div>"""
                     response <- Ok(s"""<!DOCTYPE html>
                        |<html>
                        |<head>
@@ -724,15 +681,6 @@ object OidcServer extends IOApp {
                        |      text-decoration: underline;
                        |      color: #1f8a7e;
                        |    }
-                       |    .apps-section { margin: 20px 0; }
-                       |    .app {
-                       |      background: #f8f9fa;
-                       |      padding: 15px;
-                       |      margin: 10px 0;
-                       |      border-radius: 6px;
-                       |      border-left: 4px solid #26a69a;
-                       |      word-break: break-all;
-                       |    }
                        |    .version-badge {
                        |      display: inline-block;
                        |      background: #26a69a;
@@ -764,14 +712,8 @@ object OidcServer extends IOApp {
                        |    <strong>Refresh Token Lifetime</strong>
                        |    ${config.tokenExpirationSeconds * 720} seconds (~${config.tokenExpirationSeconds * 720 / 86400} days)
                        |  </div>
-                       |  $credentialValidationInfo
+                       |  ${pkceCard + credentialValidationInfo}
                        |</div>
-                       |<h2>SQL Views</h2>
-                       |<ul>
-                       |<li><code>v_oidc_users</code> - User authentication (read-only) - connected to by <strong>${config.database.username}</strong></li>
-                       |<li><code>v_oidc_clients</code> - Client validation (read-only) - connected to by <strong>${config.database.username}</strong></li>
-                       |<li><code>v_oidc_admin_clients</code> - Client management (read-write) - connected to by <strong>${config.adminDatabase.username}</strong></li>
-                       |</ul>
                        |<h2>OIDC Endpoints</h2>
                        |<div style="background: #e8f5e9; padding: 15px; border-radius: 6px; border-left: 4px solid #4caf50; margin-bottom: 15px;">
                        |  <strong>Well Known Endpoint for Discovery (Start Here):</strong><br>
@@ -798,7 +740,6 @@ object OidcServer extends IOApp {
                        |<li><code>authorization_code</code> - Standard OIDC flow for web applications</li>
                        |<li><code>refresh_token</code> - Refresh access tokens without re-authentication</li>
                        |</ul>
-                       |$appsSection
                        |</div>
                        |</body>
                        |</html>""".stripMargin)

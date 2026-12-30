@@ -75,6 +75,7 @@ case class OidcConfig(
     registrationUrl: Option[String] = Some("http://localhost:5174/register"), // None = hide the Register link
     skipClientBootstrap: Boolean = false,
     enableDynamicClientRegistration: Boolean = true,
+    forcePkce: Boolean = false, // true = every authorization code needs an S256 PKCE challenge, from every client
     useVerifyEndpoints: Boolean = true,
     obpApiUsername: Option[String] = None,
     obpApiPassword: Option[String] = None,
@@ -209,6 +210,8 @@ object Config {
         sys.env.getOrElse("OIDC_SKIP_CLIENT_BOOTSTRAP", "false").toBoolean,
       enableDynamicClientRegistration =
         sys.env.getOrElse("ENABLE_DYNAMIC_CLIENT_REGISTRATION", "true").toBoolean,
+      forcePkce =
+        sys.env.getOrElse("FORCE_PKCE", "false").toBoolean,
       useVerifyEndpoints =
         sys.env.getOrElse("USE_VERIFY_ENDPOINTS", "true").toBoolean,
       obpApiUsername = sys.env.get("OBP_API_USERNAME"),
