@@ -166,3 +166,6 @@ untracked_files/
 
 # Zed editor settings, which open_dev_env writes for each project
 .zed/
+
+# Notes for this working copy only, such as commit hints for Senti
+DO_NOT_COMMIT/
