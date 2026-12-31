@@ -21,36 +21,15 @@ If you're having trouble understanding OIDC with OBP this tool might help.
 
 Designed to create clients for the OBP Apps as it starts up. It will print client_id, secrets and other info so you can copy and paste into your Props or env files.
 
-Designed to read / write to the OBP Users and Consumers tables via SQL views defined in [OBP-API](https://github.com/OpenBankProject/OBP-API/blob/develop/obp-api/src/main/scripts/sql/create_oidc_user_and_views.sql)
+Supports PKCE (RFC 7636) with S256 for the authorization code flow. Set `FORCE_PKCE=true` to require it from every client. See [PKCE](#pkce).
 
-### 1. Create OIDC Database Users and Views
+By default it reads users and clients through OBP-API's endpoints, logging in as an OBP-API user. Reading them from SQL views in OBP-API's database is deprecated and will be removed in a future version. See [Verification Method](#verification-method-obp-api-vs-database).
 
-This application assumes you have an OBP database running locally.
+### Step 1: Give OBP-OIDC an OBP-API user
 
-Please see the following folder which has the SQL scripts to create the users and views:
+Create a user in OBP-API for OBP-OIDC to log in as, and a consumer key for it to use with Direct Login. Grant the user the roles `CanVerifyUserCredentials`, `CanGetAnyUser`, `CanGetOidcClient`, `CanVerifyOidcClient`, `CanGetConsumers` and `CanCreateConsumer`.
 
-https://github.com/OpenBankProject/OBP-API/blob/develop/obp-api/src/main/scripts/OIDC
-
-Note: You should edit host and credentials in OBP-API-C/OBP-API/obp-api/src/main/scripts/sql/OIDC/set_and_connect.sql
-
-If you have OBP source code locally you can run the file thus:
-
-```bash
-psql -h localhost -p 5432 -d sandbox -U obp -f workspace_2024/OBP-API-C/OBP-API/obp-api/src/main/scripts/sql/OIDC/give_read_access_to_users.sql
-psql -h localhost -p 5432 -d sandbox -U obp -f workspace_2024/OBP-API-C/OBP-API/obp-api/src/main/scripts/sql/OIDC/give_read_access_to_clients.sql
-psql -h localhost -p 5432 -d sandbox -U obp -f workspace_2024/OBP-API-C/OBP-API/obp-api/src/main/scripts/sql/OIDC/give_admin_access_to_consumers.sql
-
-
-
-```
-
-or from with in psql thus
-
-```psql
-
-\i PATH-TO-OBP-API-SOURCE-CODE/obp-api/src/main/scripts/sql/OIDC/FILE_NAME.sql
-
-```
+If you still use the deprecated SQL views, the scripts that create the database users and views are in [OBP-API](https://github.com/OpenBankProject/OBP-API/blob/develop/obp-api/src/main/scripts/sql/OIDC). Set `USE_VERIFY_ENDPOINTS=false` to use them.
 
 ### Step 2: Make sure your passwords are good.
 
@@ -65,14 +44,11 @@ cp .env.example .env
 Edit `.env` and update the following important values:
 
 ```bash
-# Database passwords (CHANGE THESE!)
-OIDC_USER_PASSWORD=YourGeneratedPassword123!
-OIDC_ADMIN_PASSWORD=YourGeneratedAdminPass456#
-
-# Database connection (verify these match your setup)
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=sandbox
+# OBP-API, and the user OBP-OIDC logs in as (CHANGE THESE!)
+OBP_API_URL=http://localhost:8080
+OBP_API_USERNAME=oidc_api_user
+OBP_API_PASSWORD=YourGeneratedPassword123!
+OBP_API_CONSUMER_KEY=your_consumer_key
 ```
 
 **Note:** The `.env` file is ignored by git and contains sensitive data. Never commit it to version control!
@@ -95,8 +71,8 @@ NOTE: you should make sure the OBP-API well known url returns the OBP-OIDC addre
 
 - Java 11 or higher
 - Maven 3.6+
-- PostgreSQL database with OBP schema
-- OBP authuser table with validated users
+- A running OBP-API with validated users
+- Only with the deprecated SQL views (`USE_VERIFY_ENDPOINTS=false`): access to OBP-API's PostgreSQL database
 
 ## Database Setup
 
@@ -280,6 +256,20 @@ USE_VERIFY_ENDPOINTS: false
 - The OBP API user is missing a required role
 
 The `/info` page (available in Local Development Mode) also displays the current verification method, username, and role status.
+
+#### PKCE
+
+OBP-OIDC supports PKCE (RFC 7636) for the authorization code flow, with the `S256` method only. The discovery document lists it in `code_challenge_methods_supported`.
+
+- By default (`FORCE_PKCE=false`), PKCE is used when a client sends a `code_challenge` to `/auth`. A code issued without one is exchanged at `/token` only by a client that authenticates with its secret.
+- With `FORCE_PKCE=true`, every client must send an `S256` `code_challenge`. Requests without one are refused with `invalid_request`.
+- A `plain` challenge, or a challenge without `code_challenge_method`, is always refused.
+
+Public clients, such as single-page apps, mobile apps and command-line tools, cannot keep a secret, so they should always use PKCE.
+
+```bash
+FORCE_PKCE=true
+```
 
 #### Authentication Provider Dropdown
 
@@ -637,9 +627,11 @@ Open these URLs in your browser:
 
 ## Authentication
 
-### Database Views
+### Database Views (deprecated)
 
-This OIDC provider uses three PostgreSQL database views:
+Only used when `USE_VERIFY_ENDPOINTS=false`. Reading users and clients from SQL views is deprecated and will be removed in a future version: use OBP-API's endpoints instead (the default). See [Verification Method](#verification-method-obp-api-vs-database).
+
+In that mode, OBP-OIDC uses three PostgreSQL database views:
 
 #### User Authentication (`v_oidc_users`)
 
@@ -1012,7 +1004,7 @@ If the server hangs during startup (especially after showing "🚀 Initializing 
 2. Check database credentials and permissions:
    - `OIDC_USER_USERNAME` and `OIDC_USER_PASSWORD` for read-only access
    - `OIDC_ADMIN_USERNAME` and `OIDC_ADMIN_PASSWORD` for client management
-3. Ensure database views exist:
+3. If you use the deprecated database views (`USE_VERIFY_ENDPOINTS=false`), ensure they exist:
    - `v_oidc_users` for user authentication
    - `v_oidc_clients` for client validation
    - `v_oidc_admin_clients` for client management (optional)
@@ -1100,7 +1092,8 @@ This project is licensed under the same terms as the Open Bank Project.
 
 - **Pure Functional Programming**: Built with Cats Effect IO and immutable data structures
 - **Modern Scala**: Uses http4s, Circe for JSON, and functional error handling
-- **PostgreSQL Database**: Authenticates real users from OBP authuser table via read-only view
+- **OBP-API Verification**: Authenticates real OBP users and clients through OBP-API's endpoints (reading SQL views in OBP-API's database is deprecated)
+- **PKCE**: S256 code challenges, optional or required for every client (`FORCE_PKCE`)
 - **Complete OIDC Support**: All essential endpoints for authorization code flow
 - **Client Management**: CRUD operations for OIDC clients via admin database user
 - **Automatic Client Creation**: Auto-creates OBP-API, Portal, Explorer II, and Opey II clients on startup
