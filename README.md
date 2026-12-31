@@ -15,7 +15,7 @@ export OIDC_EXTERNAL_URL="https://oidc.yourdomain.com"
 ./run-server.sh
 ```
 
-Its not a production grade OIDC server. For that use Keyclock or Hydra etc.
+OBP-OIDC suits development, test and small single-instance deployments. For production with several instances, high availability or multi-factor authentication, use Keycloak, Hydra or similar.
 
 If you're having trouble understanding OIDC with OBP this tool might help.
 
