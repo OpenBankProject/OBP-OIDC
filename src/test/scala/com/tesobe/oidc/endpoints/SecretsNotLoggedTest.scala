@@ -110,7 +110,9 @@ class SecretsNotLoggedTest extends AnyFlatSpec with Matchers {
     val location = Uri.unsafeFromString(response.headers.get(CIString("Location")).map(_.head.value).getOrElse(fail("no redirect")))
     val code = location.query.params.getOrElse("code", fail("no code in the redirect"))
 
-    logged should include("Redirecting with code to")
+    // a logger line from the code-issuing path: proves the cache saw this request, and unlike a println
+    // line it is captured however earlier suites left System.out and Console
+    logged should include("Generated authorization code")
     logged should not include code
   }
 }
