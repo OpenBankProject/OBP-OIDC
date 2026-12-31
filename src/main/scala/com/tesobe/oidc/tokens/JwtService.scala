@@ -524,14 +524,8 @@ object JwtService {
     */
   private def loadOrGenerateKeyPair(signingKeyPath: Option[String]): IO[KeyPair] =
     signingKeyPath match {
-      case None =>
-        IO(
-          logger.warn(
-            "OIDC_SIGNING_KEY_FILE not set — generating an EPHEMERAL signing key pair. " +
-              "All issued tokens become invalid when this server restarts. " +
-              "Set OIDC_SIGNING_KEY_FILE=/path/to/oidc-signing-key.pem to persist the key."
-          )
-        ) *> generateKeyPair
+      // OidcServer logs the warning about this at startup (OidcConfig.configWarnings)
+      case None => generateKeyPair
       case Some(path) =>
         IO(java.nio.file.Files.exists(java.nio.file.Paths.get(path))).flatMap {
           case true  => loadKeyPairFromPemFile(path)

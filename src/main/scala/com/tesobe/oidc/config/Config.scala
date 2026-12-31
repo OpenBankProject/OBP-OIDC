@@ -102,7 +102,6 @@ case class OidcConfig(
     * the clients created at startup) goes through OBP-API's endpoints. */
   def needsDatabase: Boolean = !useVerifyEndpoints
 
-  /** Warnings about deprecated settings in this configuration, shown in the log at startup and on the status page. */
   /** The OBP-API settings that endpoint mode needs but are not set. Empty when nothing is missing. */
   def missingObpApiSettings: List[String] =
     List(
@@ -112,12 +111,23 @@ case class OidcConfig(
       "OBP_API_CONSUMER_KEY" -> obpApiConsumerKey
     ).collect { case (name, None) => name }
 
-  def deprecationWarnings: List[String] =
-    if (useVerifyEndpoints) Nil
-    else List(OidcConfig.SqlViewAccessDeprecated)
+  /** Warnings about this configuration, shown in the log at startup and on the status page. */
+  def configWarnings: List[ConfigWarning] =
+    List(
+      Option.when(!useVerifyEndpoints)(ConfigWarning("Deprecated setting", OidcConfig.SqlViewAccessDeprecated)),
+      Option.when(signingKeyPath.isEmpty)(ConfigWarning("Signing key not kept", OidcConfig.SigningKeyNotKept))
+    ).flatten
 }
 
+/** A warning about the configuration, for the operator to act on. The title heads it on the status page. */
+case class ConfigWarning(title: String, message: String)
+
 object OidcConfig {
+  val SigningKeyNotKept: String =
+    "OIDC_SIGNING_KEY_FILE is not set, so OBP-OIDC makes a new signing key every time it starts. " +
+      "All tokens it has issued stop working when it restarts. " +
+      "Set OIDC_SIGNING_KEY_FILE=/path/to/oidc-signing-key.pem to keep the key in that file."
+
   val SqlViewAccessDeprecated: String =
     "OBP-OIDC is reading users and clients directly from SQL views in OBP-API's database " +
       "(v_oidc_users, v_oidc_clients and v_oidc_admin_clients). This is deprecated and will be removed in a future version. " +

@@ -78,8 +78,8 @@ class StatusEndpoint(statusService: StatusService) {
     val overallLabel = if (report.overallOk) "All systems operational" else "Degraded service"
     val overallCls = if (report.overallOk) "ok" else "fail"
     val rows = report.checks.map(renderRow).mkString("\n")
-    val warnings = report.warnings.zipWithIndex.map { case (w, i) =>
-      s"""    <div class="warning" role="alert" data-testid="status-warning-$i"><strong>Deprecated setting</strong>${htmlEncode(w)}</div>"""
+    val warnings = report.warnings.zipWithIndex.map { case (warning, i) =>
+      s"""    <div class="warning" role="alert" data-testid="status-warning-$i"><strong>${htmlEncode(warning.title)}</strong>${htmlEncode(warning.message)}</div>"""
     }.mkString("\n")
     val generated = htmlEncode(report.generatedAt.toString)
     val credentialMethod = htmlEncode(report.credentialVerificationMethod)

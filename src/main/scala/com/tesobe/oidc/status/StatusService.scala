@@ -14,7 +14,7 @@ package com.tesobe.oidc.status
 import cats.effect.{IO, Ref, Resource}
 import cats.syntax.all._
 import com.tesobe.oidc.auth.{HybridAuthService, ObpApiCredentialsService}
-import com.tesobe.oidc.config.{OidcConfig, VerifyCredentialsMethod, VerifyClientMethod}
+import com.tesobe.oidc.config.{ConfigWarning, OidcConfig, VerifyCredentialsMethod, VerifyClientMethod}
 import com.tesobe.oidc.tokens.JwtService
 import io.circe.Json
 import org.http4s._
@@ -52,8 +52,8 @@ case class StatusReport(
     clientVerificationMethod: String,
     dynamicClientRegistrationEnabled: Boolean,
     issuer: String,
-    // Deprecated settings in use, for the operator to change (see OidcConfig.deprecationWarnings)
-    warnings: List[String] = Nil
+    // Settings for the operator to change (see OidcConfig.configWarnings)
+    warnings: List[ConfigWarning] = Nil
 )
 
 object StatusReport {
@@ -127,7 +127,7 @@ object StatusReport {
       report.dynamicClientRegistrationEnabled
     ),
     "issuer" -> Json.fromString(report.issuer),
-    "warnings" -> Json.arr(report.warnings.map(Json.fromString): _*),
+    "warnings" -> Json.arr(report.warnings.map(warning => Json.fromString(warning.message)): _*),
     "well_known_urls" -> Json.arr(
       wellKnownUrls(report.issuer).map(Json.fromString): _*
     ),
@@ -228,7 +228,7 @@ class StatusService(
         StatusReport.clientMethodLabel(config.verifyClientMethod),
       dynamicClientRegistrationEnabled = config.enableDynamicClientRegistration,
       issuer = config.issuer,
-      warnings = config.deprecationWarnings
+      warnings = config.configWarnings
     )
   }
 

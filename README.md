@@ -271,6 +271,16 @@ Public clients, such as single-page apps, mobile apps and command-line tools, ca
 FORCE_PKCE=true
 ```
 
+#### Signing Key
+
+OBP-OIDC signs tokens with an RSA key. Set `OIDC_SIGNING_KEY_FILE` to keep the key in a PEM file: OBP-OIDC creates the file on first start and reads it after that, so tokens keep working when it restarts.
+
+Without it, OBP-OIDC makes a new key every time it starts, and every token it issued before stops working. It logs a warning at startup, and shows it on the status page (`/status`), in `/status.json` (`warnings`) and on the info page (`/info`).
+
+```bash
+OIDC_SIGNING_KEY_FILE=/path/to/oidc-signing-key.pem
+```
+
 #### Authentication Provider Dropdown
 
 The login form intelligently handles the authentication provider selection:

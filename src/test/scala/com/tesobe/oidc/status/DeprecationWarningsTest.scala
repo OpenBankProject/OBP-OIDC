@@ -19,13 +19,14 @@
 
 package com.tesobe.oidc.status
 
-import com.tesobe.oidc.config.{DatabaseConfig, OidcConfig, ServerConfig}
+import com.tesobe.oidc.config.{ConfigWarning, DatabaseConfig, OidcConfig, ServerConfig}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import java.time.Instant
 
-/** OBP-OIDC warns that reading users and clients from SQL views is deprecated, and says so on the status page. */
+/** OBP-OIDC warns that reading users and clients from SQL views is deprecated, and that a signing key not kept in a
+  * file is lost on restart, and says so on the status page. */
 class DeprecationWarningsTest extends AnyFlatSpec with Matchers {
 
   private val config = OidcConfig(
@@ -35,16 +36,25 @@ class DeprecationWarningsTest extends AnyFlatSpec with Matchers {
     adminDatabase = DatabaseConfig("localhost", 5432, "test", "test_admin", "test_admin"),
     keyId = "test-key-1",
     tokenExpirationSeconds = 3600,
-    codeExpirationSeconds = 600
+    codeExpirationSeconds = 600,
+    signingKeyPath = Some("/tmp/oidc-signing-key.pem")
   )
 
+  private val sqlViewWarning = ConfigWarning("Deprecated setting", OidcConfig.SqlViewAccessDeprecated)
+  private val signingKeyWarning = ConfigWarning("Signing key not kept", OidcConfig.SigningKeyNotKept)
+
   "A configuration that reads SQL views" should "warn that this is deprecated" in {
-    config.copy(useVerifyEndpoints = false).deprecationWarnings should equal(List(OidcConfig.SqlViewAccessDeprecated))
+    config.copy(useVerifyEndpoints = false).configWarnings should equal(List(sqlViewWarning))
     OidcConfig.SqlViewAccessDeprecated should include("USE_VERIFY_ENDPOINTS=true")
   }
 
-  "A configuration that uses OBP-API's endpoints" should "have no warnings" in {
-    config.copy(useVerifyEndpoints = true).deprecationWarnings shouldBe empty
+  "A configuration that uses OBP-API's endpoints and keeps its signing key" should "have no warnings" in {
+    config.copy(useVerifyEndpoints = true).configWarnings shouldBe empty
+  }
+
+  "A configuration without OIDC_SIGNING_KEY_FILE" should "warn that tokens stop working on restart" in {
+    config.copy(signingKeyPath = None).configWarnings should equal(List(signingKeyWarning))
+    OidcConfig.SigningKeyNotKept should include("OIDC_SIGNING_KEY_FILE")
   }
 
   "The default configuration" should "use OBP-API's endpoints and name the OBP-API settings it still needs" in {
@@ -58,8 +68,8 @@ class DeprecationWarningsTest extends AnyFlatSpec with Matchers {
   "status.json" should "list the warnings" in {
     val report = StatusReport(overallOk = true, checks = Nil, generatedAt = Instant.EPOCH, credentialVerificationMethod = "x",
       clientVerificationMethod = "x", dynamicClientRegistrationEnabled = false, issuer = config.issuer,
-      warnings = config.copy(useVerifyEndpoints = false).deprecationWarnings)
+      warnings = config.copy(useVerifyEndpoints = false, signingKeyPath = None).configWarnings)
     val warnings = StatusReport.toJson(report).hcursor.downField("warnings").as[List[String]]
-    warnings should equal(Right(List(OidcConfig.SqlViewAccessDeprecated)))
+    warnings should equal(Right(List(OidcConfig.SqlViewAccessDeprecated, OidcConfig.SigningKeyNotKept)))
   }
 }

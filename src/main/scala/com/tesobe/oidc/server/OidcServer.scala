@@ -136,9 +136,9 @@ object OidcServer extends IOApp {
             "Set them, or set USE_VERIFY_ENDPOINTS=false to read OBP-API's SQL views instead (deprecated)."
         ))
       else IO.unit
-      _ <- config.deprecationWarnings.traverse_ { warning =>
-        IO(org.slf4j.LoggerFactory.getLogger("com.tesobe.oidc.server.OidcServer").warn(warning)) *>
-          IO(println(s"WARNING: $warning"))
+      _ <- config.configWarnings.traverse_ { warning =>
+        IO(org.slf4j.LoggerFactory.getLogger("com.tesobe.oidc.server.OidcServer").warn(warning.message)) *>
+          IO(println(s"WARNING: ${warning.message}"))
       }
 
       // Test database connections (only if database is needed)
@@ -590,6 +590,12 @@ object OidcServer extends IOApp {
                     pkceSetting = if (config.forcePkce) "Required from every client (FORCE_PKCE=true)"
                       else "Checked when a client sends it. A client that doesn't must send its secret (FORCE_PKCE=false)"
                     pkceCard = s"""<div class="info-card" data-testid="pkce-setting"><strong>PKCE (S256)</strong> $pkceSetting</div>"""
+                    signingKeyCard = config.signingKeyPath match {
+                      case Some(path) =>
+                        s"""<div class="info-card" data-testid="signing-key-setting"><strong>Signing Key</strong> Kept in ${HtmlUtils.htmlEncode(path)} (OIDC_SIGNING_KEY_FILE)</div>"""
+                      case None =>
+                        """<div class="info-card" style="border-left-color: #f44336;" role="alert" data-testid="signing-key-setting"><strong>Signing Key</strong> <span style="color: #f44336; font-weight: 600;">New key on every start: tokens stop working when OBP-OIDC restarts.</span> Set OIDC_SIGNING_KEY_FILE to keep it.</div>"""
+                    }
                     response <- Ok(s"""<!DOCTYPE html>
                        |<html>
                        |<head>
@@ -712,7 +718,7 @@ object OidcServer extends IOApp {
                        |    <strong>Refresh Token Lifetime</strong>
                        |    ${config.tokenExpirationSeconds * 720} seconds (~${config.tokenExpirationSeconds * 720 / 86400} days)
                        |  </div>
-                       |  ${pkceCard + credentialValidationInfo}
+                       |  ${signingKeyCard + pkceCard + credentialValidationInfo}
                        |</div>
                        |<h2>OIDC Endpoints</h2>
                        |<div style="background: #e8f5e9; padding: 15px; border-radius: 6px; border-left: 4px solid #4caf50; margin-bottom: 15px;">
